@@ -33,9 +33,23 @@ local function setup_highlights()
   })
 
   -- Selected item
-  vim.api.nvim_set_hl(0, 'MLFSSelection', {
-    link = 'CursorLine',
-  })
+  local selection_bg = get_hl_color('PmenuSel', 'bg')
+    or get_hl_color('Visual', 'bg')
+    or get_hl_color('CursorLine', 'bg')
+  local selection_fg = get_hl_color('PmenuSel', 'fg')
+    or get_hl_color('Normal', 'fg')
+
+  if selection_bg then
+    vim.api.nvim_set_hl(0, 'MLFSSelection', {
+      bg = selection_bg,
+      fg = selection_fg,
+      bold = true,
+    })
+  else
+    vim.api.nvim_set_hl(0, 'MLFSSelection', {
+      link = 'CursorLine',
+    })
+  end
 
   -- Matched characters - use IncSearch for visibility
   vim.api.nvim_set_hl(0, 'MLFSMatch', {
