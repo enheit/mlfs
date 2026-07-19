@@ -6,33 +6,44 @@ A fast, fuzzy file finder for Neovim with smart filtering and beautiful highligh
 
 ## Features
 
-- **Fast fuzzy matching** powered by fzf
+- **Blazingly fast, native fuzzy matching** using Neovim's built-in matcher
+  (`matchfuzzypos`) — in-process, no external process per keystroke
+- **Filename-first matching**: true filename matches rank above matches inside
+  directory names
+- **Project-root aware**: searches from the root of the git repository you are
+  in, so a picker opened deep inside a monorepo still finds every file in it
+- **Accurate match highlighting**: highlighted characters are exactly the ones
+  the ranker matched
 - **Smart filtering**: Excludes `node_modules` and other build directories by default
 - **Shows hidden files**: Includes `.env`, `.gitignore`, and other dotfiles
-- **Bottom split interface**: Clean, non-intrusive UI
-- **Filename-first matching**: Better results for partial filename searches
+- **Bottom split interface**: Clean, non-intrusive UI with an on-screen selection
+  that always stays in view
 - **Colorscheme integration**: Automatically adapts to your current theme
 - **Lightweight**: No preview window, focuses on speed
 
 ## Dependencies
 
 **Required:**
-- `fzf` - Fuzzy finder
+- Neovim **0.10+** (fuzzy matching is built in — no external fuzzy finder needed)
 
 **Optional:**
 - `fd` - Faster file listing (falls back to `find` if not available)
 
-### Installing dependencies
+> Note: `fzf` is **no longer required**. Matching now runs in-process via
+> Neovim's native `matchfuzzypos`, which is faster (no subprocess or temp files
+> per keystroke) and returns exact match positions for highlighting.
+
+### Installing optional dependencies
 
 ```bash
 # Ubuntu/Debian
-sudo apt install fzf fd-find
+sudo apt install fd-find
 
 # Arch Linux
-sudo pacman -S fzf fd
+sudo pacman -S fd
 
 # macOS
-brew install fzf fd
+brew install fd
 ```
 
 ## Installation
@@ -42,10 +53,6 @@ brew install fzf fd
 ```lua
 {
   'enheit/mlfs',
-  dependencies = {
-    -- Optional: only if you want to ensure fzf is installed via vim plugin
-    'junegunn/fzf',
-  },
   config = function()
     require('mlfs').setup({
       -- Optional: customize configuration
@@ -97,12 +104,24 @@ Press `<leader><leader>` to open the file selector.
 :MLFSFind    " Open file selector
 ```
 
-### In the fzf window
+The file list rescans automatically every time the picker opens, so newly
+created files always show up.
 
-- Type to search files
-- `Enter` - Open selected file
-- `Tab` - Select multiple files
-- `Esc` or `Ctrl-c` - Close without selecting
+### In the picker
+
+Type on the prompt line to filter. Results appear below and update as you type.
+
+| Key | Action |
+| --- | --- |
+| `Enter` | Open the selected file |
+| `Ctrl-n` / `Down` | Move selection down |
+| `Ctrl-p` / `Up` | Move selection up |
+| `Esc` | Switch to normal mode |
+| `Ctrl-c` | Close without selecting |
+
+Press `Esc` to leave the prompt: in normal mode `j` / `k` move the selection,
+`Enter` opens the file, `i` / `a` resume typing, and `q` / `Esc` close the
+picker.
 
 ## Configuration
 
@@ -124,7 +143,7 @@ require('mlfs').setup({
   -- Whether to show hidden files (files starting with .)
   show_hidden = true,
 
-  -- Height of the fzf window (in lines)
+  -- Height of the picker window (in lines)
   window_height = 15,
 })
 
@@ -159,11 +178,22 @@ require('mlfs').setup({
 
 ## How it works
 
-1. **File listing**: Uses `fd` (or `find` as fallback) to list all files in your project
-2. **Smart filtering**: Automatically excludes common build/dependency directories
-3. **Includes hidden files**: Shows `.env`, `.gitignore`, etc. (configurable)
-4. **Fuzzy search**: Uses fzf for fast, fuzzy matching with highlighting
-5. **Path display**: Shows relative paths from project root
+1. **Project root**: The search is rooted at the top of the git repository
+   containing your current directory (or the cwd outside git), so a monorepo is
+   always searched from its real root — never from `~/Downloads` or wherever
+   you happen to have wandered.
+2. **File listing**: Uses `fd` (or `find` as fallback) to list all files in the
+   project. The listing is spawned as an argument list (never a shell string),
+   so directory and file names can't be interpreted as commands, and it runs
+   asynchronously so the picker opens instantly. The list is rescanned on every
+   open.
+3. **Smart filtering**: Automatically excludes common build/dependency directories
+4. **Includes hidden files**: Shows `.env`, `.gitignore`, etc. (configurable)
+5. **Fuzzy search**: Uses Neovim's native `matchfuzzypos` for fast, in-process
+   fuzzy matching. Match positions come straight from the ranker, so highlights
+   are always the characters that actually matched, and a filename-first bonus
+   ranks true filename matches above directory-name matches.
+6. **Path display**: Shows relative paths from project root
 
 ## Integration with other plugins
 
@@ -179,5 +209,5 @@ MIT
 
 ## Credits
 
-- Built with [fzf](https://github.com/junegunn/fzf) for fuzzy finding
-- Inspired by telescope.nvim and fzf.vim
+- Fuzzy matching powered by Neovim's built-in `matchfuzzypos`
+- Inspired by telescope.nvim, fzf-lua, and mini.pick

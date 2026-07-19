@@ -19,16 +19,17 @@ M.config = {
   },
   -- Whether to show hidden files (files starting with .)
   show_hidden = true,
-  -- Height of the fzf window (in lines)
+  -- Height of the picker window (in lines)
   window_height = 15,
 }
 
+-- Wire the defaults immediately so the finder works even if setup() is never
+-- called; setup() only merges user overrides on top.
+finder.config = M.config
+
 -- Setup function
 function M.setup(opts)
-  opts = opts or {}
-  M.config = vim.tbl_extend('force', M.config, opts)
-
-  -- Update finder config
+  M.config = vim.tbl_extend('force', M.config, opts or {})
   finder.config = M.config
 end
 

@@ -1,120 +1,97 @@
--- Fuzzy matching using fzf backend
+-- Fuzzy matching using Neovim's built-in native matcher (matchfuzzypos).
+--
+-- matchfuzzypos is C-backed, in-process, and returns matched strings, the
+-- per-character match positions, AND the scores in a single call. Using its
+-- positions for highlighting means the highlighted characters are exactly the
+-- ones the ranker matched (no separate, disagreeing scan). No external process,
+-- no temp files, no shell.
 
 local M = {}
 
--- Check if fzf is installed
-local function is_fzf_available()
-  local handle = io.popen('command -v fzf 2>/dev/null')
-  if not handle then
+-- Score boost when every matched char is in the basename, so true filename
+-- matches rank above matches spread through directory names.
+local BASENAME_BONUS = 100
+
+-- Character index (0-based) at which the basename starts within a path.
+-- Returns 0 when the path has no directory component.
+local function basename_char_start(path)
+  local last_slash = path:find('/[^/]*$')
+  if not last_slash then
+    return 0
+  end
+  if not path:find('[\128-\255]') then
+    return last_slash -- pure ASCII: byte index == char index
+  end
+  return vim.fn.strchars(path:sub(1, last_slash))
+end
+
+-- True when every matched position falls inside the basename segment.
+local function all_in_basename(path, positions)
+  if not positions or #positions == 0 then
     return false
   end
-  local result = handle:read('*a')
-  handle:close()
-  return result ~= ''
+  local start = basename_char_start(path)
+  if start == 0 then
+    return true -- no directory component: the whole path is the basename
+  end
+  for _, p in ipairs(positions) do
+    if p < start then
+      return false
+    end
+  end
+  return true
 end
 
-M.fzf_available = is_fzf_available()
-
--- Use fzf --filter to get fuzzy matched and ranked results
--- @param query string: search query
--- @param items table: list of items to filter
--- @return table: filtered and ranked items
+-- Filter and rank items against a query.
+-- @return table strings, table positions  (parallel arrays; positions[i] is a
+--         list of 0-indexed character offsets into strings[i], or nil)
 function M.filter(query, items)
-  if not M.fzf_available then
-    -- Fallback to simple substring matching
-    return M.simple_filter(query, items)
-  end
-
   if not query or query == '' then
-    return items
+    -- Empty query: everything matches in listing order, no highlights. The
+    -- caller treats results as read-only, so no defensive copy.
+    return items, {}
   end
 
-  -- Create temporary file with items
-  local tmp_input = vim.fn.tempname()
-  local tmp_output = vim.fn.tempname()
+  local r = vim.fn.matchfuzzypos(items, query)
+  local strs, positions, scores = r[1], r[2], r[3]
+  local n = #strs
 
-  local input_file = io.open(tmp_input, 'w')
-  if not input_file then
-    return {}
-  end
-
-  for _, item in ipairs(items) do
-    input_file:write(item .. '\n')
-  end
-  input_file:close()
-
-  -- Run fzf --filter
-  local cmd = string.format('fzf --filter %s < %s > %s 2>/dev/null',
-    vim.fn.shellescape(query),
-    vim.fn.shellescape(tmp_input),
-    vim.fn.shellescape(tmp_output)
-  )
-
-  os.execute(cmd)
-
-  -- Read results
-  local results = {}
-  local output_file = io.open(tmp_output, 'r')
-  if output_file then
-    for line in output_file:lines() do
-      table.insert(results, line)
+  -- When no item earns the bonus (or every item does) the matcher's order
+  -- already stands -- skip the re-sort and its allocations.
+  local boosted = {}
+  local nboosted = 0
+  for i = 1, n do
+    if all_in_basename(strs[i], positions[i]) then
+      boosted[i] = true
+      nboosted = nboosted + 1
     end
-    output_file:close()
+  end
+  if nboosted == 0 or nboosted == n then
+    return strs, positions
   end
 
-  -- Clean up
-  vim.fn.delete(tmp_input)
-  vim.fn.delete(tmp_output)
-
-  return results
-end
-
--- Simple substring fallback matcher
--- @param query string: search query
--- @param items table: list of items to filter
--- @return table: filtered items
-function M.simple_filter(query, items)
-  if not query or query == '' then
-    return items
-  end
-
-  local results = {}
-  local lower_query = query:lower()
-
-  for _, item in ipairs(items) do
-    if item:lower():find(lower_query, 1, true) then
-      table.insert(results, item)
+  local order = {}
+  for i = 1, n do
+    order[i] = i
+    if boosted[i] then
+      scores[i] = scores[i] + BASENAME_BONUS
     end
   end
 
-  return results
-end
-
--- Get positions of matched characters for highlighting
--- This is a simple implementation that finds character positions
--- @param text string: the text to search in
--- @param query string: the search query
--- @return table: list of character positions that matched
-function M.get_match_positions(text, query)
-  if not query or query == '' then
-    return {}
-  end
-
-  local positions = {}
-  local text_lower = text:lower()
-  local query_lower = query:lower()
-  local text_idx = 1
-
-  for i = 1, #query_lower do
-    local char = query_lower:sub(i, i)
-    local pos = text_lower:find(char, text_idx, true)
-    if pos then
-      table.insert(positions, pos - 1) -- 0-indexed for nvim_buf_add_highlight
-      text_idx = pos + 1
+  -- Stable sort by boosted score (descending), preserving matcher order on ties.
+  table.sort(order, function(a, b)
+    if scores[a] ~= scores[b] then
+      return scores[a] > scores[b]
     end
-  end
+    return a < b
+  end)
 
-  return positions
+  local out_strs, out_pos = {}, {}
+  for k, idx in ipairs(order) do
+    out_strs[k] = strs[idx]
+    out_pos[k] = positions[idx]
+  end
+  return out_strs, out_pos
 end
 
 return M
